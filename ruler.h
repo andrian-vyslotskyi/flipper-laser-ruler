@@ -12,10 +12,15 @@ typedef enum {
     RulerDisconnected,
 } RulerState;
 
+enum { RulerSampleWindow = 7 };
+
 typedef struct {
     RulerState state;
     uint16_t live_mm;
     uint16_t held_mm;
+    uint16_t samples[RulerSampleWindow];
+    uint8_t sample_count;
+    uint8_t next_sample;
     bool holding;
 } RulerMeasurement;
 

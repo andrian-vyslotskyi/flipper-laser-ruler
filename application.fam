@@ -8,5 +8,5 @@ App(
     targets=["f7"],
     sources=["laser_ruler.c", "ruler.c", "vl53l4cd.c"],
     fap_category="GPIO",
-    fap_version=(0, 1),
+    fap_version=(0, 2),
 )

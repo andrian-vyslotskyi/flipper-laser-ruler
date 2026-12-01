@@ -15,13 +15,37 @@ static void test_hold_and_release(void) {
     assert(distance == 321);
 
     assert(ruler_toggle_hold(&measurement));
-    ruler_record_sample(&measurement, 501, true);
+    for(int i = 0; i < RulerSampleWindow; i++) {
+        ruler_record_sample(&measurement, 501, true);
+    }
     assert(ruler_display_distance(&measurement, &distance));
     assert(distance == 321);
 
     assert(ruler_toggle_hold(&measurement));
     assert(ruler_display_distance(&measurement, &distance));
     assert(distance == 501);
+}
+
+static void test_live_smoothing(void) {
+    RulerMeasurement measurement = {.state = RulerWaiting};
+    uint16_t distance = 0;
+    const uint16_t noisy_samples[] = {100, 101, 98, 102, 99, 900, 100, 101, 99, 100};
+    for(size_t i = 0; i < sizeof(noisy_samples) / sizeof(noisy_samples[0]); i++) {
+        ruler_record_sample(&measurement, noisy_samples[i], true);
+        assert(ruler_display_distance(&measurement, &distance));
+        assert(distance == 100);
+    }
+
+    for(int i = 0; i < RulerSampleWindow; i++) {
+        ruler_record_sample(&measurement, 150, true);
+    }
+    assert(ruler_display_distance(&measurement, &distance));
+    assert(distance == 150);
+
+    measurement.state = RulerDisconnected;
+    ruler_record_sample(&measurement, 40, true);
+    assert(ruler_display_distance(&measurement, &distance));
+    assert(distance == 40);
 }
 
 static void test_invalid_and_disconnected(void) {
@@ -60,6 +84,7 @@ static void test_centimeters(void) {
 
 int main(void) {
     test_hold_and_release();
+    test_live_smoothing();
     test_invalid_and_disconnected();
     test_centimeters();
     puts("Ruler tests passed");

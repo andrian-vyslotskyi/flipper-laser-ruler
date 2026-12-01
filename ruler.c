@@ -2,9 +2,48 @@
 
 #include <stdio.h>
 
+enum { RulerDeadbandMm = 2 };
+
+static uint16_t ruler_median(const RulerMeasurement* measurement) {
+    uint16_t sorted[RulerSampleWindow];
+    for(size_t i = 0; i < measurement->sample_count; i++) {
+        const uint16_t sample = measurement->samples[i];
+        size_t position = i;
+        while(position > 0 && sorted[position - 1] > sample) {
+            sorted[position] = sorted[position - 1];
+            position--;
+        }
+        sorted[position] = sample;
+    }
+
+    const size_t middle = measurement->sample_count / 2;
+    const size_t lower = (measurement->sample_count - 1) / 2;
+    return (uint16_t)(((uint32_t)sorted[lower] + sorted[middle] + 1) / 2);
+}
+
 void ruler_record_sample(RulerMeasurement* measurement, uint16_t distance_mm, bool valid) {
-    measurement->state = valid ? RulerLive : RulerInvalid;
-    measurement->live_mm = distance_mm;
+    if(!valid) {
+        measurement->state = RulerInvalid;
+        return;
+    }
+
+    const bool starting = measurement->state != RulerLive;
+    if(starting) {
+        measurement->sample_count = 0;
+        measurement->next_sample = 0;
+    }
+
+    measurement->samples[measurement->next_sample] = distance_mm;
+    measurement->next_sample = (measurement->next_sample + 1) % RulerSampleWindow;
+    if(measurement->sample_count < RulerSampleWindow) measurement->sample_count++;
+
+    const uint16_t median = ruler_median(measurement);
+    const int delta = (int)median - (int)measurement->live_mm;
+    // Keep the displayed millimeters steady through small fluctuations.
+    if(starting || delta < -RulerDeadbandMm || delta > RulerDeadbandMm) {
+        measurement->live_mm = median;
+    }
+    measurement->state = RulerLive;
 }
 
 bool ruler_toggle_hold(RulerMeasurement* measurement) {

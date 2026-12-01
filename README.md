@@ -2,6 +2,8 @@
 
 Laser Ruler is a native Flipper Zero app for the [Adafruit VL53L4CD time-of-flight breakout (5396)](https://www.adafruit.com/product/5396). It shows live distance in millimeters and centimeters. Press OK to hold or release a reading and Back to exit. If the sensor is unavailable, check the connections and press OK to retry.
 
+The live display uses a rolling median of up to seven valid readings and ignores changes of 2 mm or less.
+
 ## Wire the breakout
 
 Shut down Flipper Zero and disconnect USB before wiring. Plug the JST-SH end of the [Adafruit STEMMA QT to male header cable (4209)](https://www.adafruit.com/product/4209) into either STEMMA QT connector on the breakout. Connect the male pins to the Flipper GPIO header.
