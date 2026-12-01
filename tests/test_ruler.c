@@ -1,4 +1,4 @@
-#include "ruler.h"
+#include "src/measurement/ruler.h"
 
 #include <assert.h>
 #include <stdio.h>

@@ -8,6 +8,7 @@
 
 #include <furi.h>
 #include <furi_hal_i2c.h>
+#include <limits.h>
 
 enum {
     RegOscillatorFrequency = 0x0006,
@@ -16,6 +17,7 @@ enum {
     RegVhvTarget = 0x0024,
     RegConfigStart = 0x002D,
     RegGpioMux = 0x0030,
+    RegGpioStatus = 0x0031,
     RegRangeConfigA = 0x005E,
     RegRangeConfigB = 0x0061,
     RegIntermeasurement = 0x006C,
@@ -27,25 +29,48 @@ enum {
     RegFirmwareStatus = 0x00E5,
     RegModelId = 0x010F,
 
-    // The Furi HAL takes the address in the position it occupies on the wire.
-    SensorAddress = 0x29 << 1,
+    SensorAddress7Bit = 0x29,
+    // The Furi HAL expects the address shifted past the I2C read/write bit.
+    SensorAddressOnWire = SensorAddress7Bit << 1,
     SensorModelId = 0xEBAA,
     FirmwareBooted = 0x03,
     ModeStop = 0x00,
     ModeContinuous = 0x21,
     ModeAutonomous = 0x40,
+    GpioInterruptActiveLowMask = 1 << 4,
+    GpioInterruptHighMask = 1 << 0,
+    ClearInterruptCommand = 0x01,
+    VhvLoopBoundAfterCalibration = 0x09,
+    VhvInitDisabled = 0x00,
+    VhvTargetAfterCalibration = 0x0500,
+
+    RawRangeStatusMask = 0x1F,
+    RangeStatusValid = 0,
+    RangeStatusUnknown = UINT8_MAX,
+    ResultSpadCountOffset = RegResultSpadCount - RegResultRangeStatus,
+    ResultDistanceOffset = RegResultDistance - RegResultRangeStatus,
 
     I2cTimeoutMs = 30,
     ReadyTimeoutMs = 1000,
     ReadyPollIntervalMs = 5,
+    MicrosecondsPerMillisecond = 1000,
     ContinuousOverheadUs = 2500,
+
+    // Fixed-point timing constants from VL53L4CD_SetRangeTiming in ST's ULD.
+    OscillatorReciprocalScale = 1u << 30,
+    MacroPeriodClocks = 2304,
+    PeriodScaleFractionBits = 6,
+    RangeConfigAPeriodScale = 16,
+    RangeConfigBPeriodScale = 12,
+    TimingBudgetFractionBits = 12,
 };
 
 static const FuriHalI2cBusHandle* const sensor_bus = &furi_hal_i2c_handle_external;
 
-// The first two bytes address the following 91 configuration bytes (0x002D through 0x0087).
+// ST's VL53L4CD_DEFAULT_CONFIGURATION covers 0x002D through 0x0087.
+// The first two bytes are the big-endian starting register address.
 static const uint8_t default_configuration[] = {
-    0x00, RegConfigStart,
+    RegConfigStart >> CHAR_BIT, (uint8_t)RegConfigStart,
     0x12, 0x00, 0x00, 0x11, 0x02, 0x00, 0x02, 0x08, 0x00, 0x08, 0x10, 0x01, 0x01, 0x00, 0x00, 0x00,
     0x00, 0xff, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x0b, 0x00, 0x00, 0x02, 0x14, 0x21,
     0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0xc8, 0x00, 0x00, 0x38, 0xff, 0x01, 0x00, 0x08, 0x00,
@@ -54,38 +79,38 @@ static const uint8_t default_configuration[] = {
     0x00, 0x02, 0xc7, 0xff, 0x9b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
 };
 _Static_assert(
-    sizeof(default_configuration) == 2 + RegModeStart - RegConfigStart + 1,
+    sizeof(default_configuration) == sizeof(uint16_t) + RegModeStart - RegConfigStart + 1,
     "VL53L4CD configuration has the wrong number of registers");
 
 static bool sensor_write(const uint8_t* packet, size_t size) {
     furi_hal_i2c_acquire(sensor_bus);
-    const bool success = furi_hal_i2c_tx(sensor_bus, SensorAddress, packet, size, I2cTimeoutMs);
+    const bool success = furi_hal_i2c_tx(sensor_bus, SensorAddressOnWire, packet, size, I2cTimeoutMs);
     furi_hal_i2c_release(sensor_bus);
     return success;
 }
 
 static bool write_byte(uint16_t reg, uint8_t value) {
-    const uint8_t packet[] = {(uint8_t)(reg >> 8), (uint8_t)reg, value};
+    const uint8_t packet[] = {(uint8_t)(reg >> CHAR_BIT), (uint8_t)reg, value};
     return sensor_write(packet, sizeof(packet));
 }
 
 static bool write_word(uint16_t reg, uint16_t value) {
     const uint8_t packet[] = {
-        (uint8_t)(reg >> 8), (uint8_t)reg, (uint8_t)(value >> 8), (uint8_t)value};
+        (uint8_t)(reg >> CHAR_BIT), (uint8_t)reg, (uint8_t)(value >> CHAR_BIT), (uint8_t)value};
     return sensor_write(packet, sizeof(packet));
 }
 
 static bool read_register(uint16_t reg, uint8_t* data, size_t size) {
-    const uint8_t address[] = {(uint8_t)(reg >> 8), (uint8_t)reg};
+    const uint8_t address[] = {(uint8_t)(reg >> CHAR_BIT), (uint8_t)reg};
     furi_hal_i2c_acquire(sensor_bus);
     const bool success = furi_hal_i2c_trx(
-        sensor_bus, SensorAddress, address, sizeof(address), data, size, I2cTimeoutMs);
+        sensor_bus, SensorAddressOnWire, address, sizeof(address), data, size, I2cTimeoutMs);
     furi_hal_i2c_release(sensor_bus);
     return success;
 }
 
 static uint16_t read_big_endian_word(const uint8_t* data) {
-    return ((uint16_t)data[0] << 8) | data[1];
+    return ((uint16_t)data[0] << CHAR_BIT) | data[1];
 }
 
 static bool wait_for_boot(void) {
@@ -104,14 +129,13 @@ static bool wait_for_boot(void) {
     return false;
 }
 
-// The polarity lives at 0x0030 and the interrupt level at 0x0031.
 static bool check_data_ready(bool* ready) {
-    uint8_t gpio[2];
+    uint8_t gpio[RegGpioStatus - RegGpioMux + 1];
     if(!read_register(RegGpioMux, gpio, sizeof(gpio))) {
         return false;
     }
-    const bool active_low = (gpio[0] & 0x10) != 0;
-    const bool pin_high = (gpio[1] & 1) != 0;
+    const bool active_low = (gpio[0] & GpioInterruptActiveLowMask) != 0;
+    const bool pin_high = (gpio[RegGpioStatus - RegGpioMux] & GpioInterruptHighMask) != 0;
     *ready = pin_high != active_low;
     return true;
 }
@@ -140,11 +164,11 @@ static uint16_t encode_timeout(uint32_t clocks) {
         mantissa >>= 1;
         exponent++;
     }
-    return (exponent << 8) | (uint16_t)mantissa;
+    return (exponent << CHAR_BIT) | (uint16_t)mantissa;
 }
 
 static bool configure_continuous_timing(uint16_t timing_ms) {
-    uint8_t frequency_bytes[2];
+    uint8_t frequency_bytes[sizeof(uint16_t)];
     if(!read_register(RegOscillatorFrequency, frequency_bytes, sizeof(frequency_bytes))) {
         return false;
     }
@@ -153,11 +177,13 @@ static bool configure_continuous_timing(uint16_t timing_ms) {
         return false;
     }
 
-    // ST's timing-budget calculation uses a 12-bit fractional period.
-    const uint64_t macro_period = ((uint64_t)2304 * (0x40000000u / frequency)) >> 6;
-    const uint64_t period_a = (macro_period * 16) >> 6;
-    const uint64_t period_b = (macro_period * 12) >> 6;
-    const uint32_t budget = (timing_ms * 1000u - ContinuousOverheadUs) << 12;
+    const uint32_t oscillator_period = OscillatorReciprocalScale / frequency;
+    const uint64_t macro_period =
+        ((uint64_t)MacroPeriodClocks * oscillator_period) >> PeriodScaleFractionBits;
+    const uint64_t period_a = (macro_period * RangeConfigAPeriodScale) >> PeriodScaleFractionBits;
+    const uint64_t period_b = (macro_period * RangeConfigBPeriodScale) >> PeriodScaleFractionBits;
+    const uint32_t timing_us = (uint32_t)timing_ms * MicrosecondsPerMillisecond;
+    const uint32_t budget = (timing_us - ContinuousOverheadUs) << TimingBudgetFractionBits;
     // The rounded clock counts must be nonzero before they are encoded.
     if(period_b == 0 || period_a > (uint64_t)budget * 2) {
         return false;
@@ -166,7 +192,9 @@ static bool configure_continuous_timing(uint16_t timing_ms) {
     const uint32_t period_b_32 = (uint32_t)period_b;
     const uint32_t clocks_a = (budget + period_a_32 / 2) / period_a_32;
     const uint32_t clocks_b = (budget + period_b_32 / 2) / period_b_32;
-    const uint8_t continuous_period[] = {0, RegIntermeasurement, 0, 0, 0, 0};
+    // A zero intermeasurement register selects continuous ranging.
+    const uint8_t continuous_period[sizeof(uint16_t) + sizeof(uint32_t)] = {
+        RegIntermeasurement >> CHAR_BIT, (uint8_t)RegIntermeasurement};
     return sensor_write(continuous_period, sizeof(continuous_period)) &&
            write_word(RegRangeConfigA, encode_timeout(clocks_a)) &&
            write_word(RegRangeConfigB, encode_timeout(clocks_b));
@@ -177,7 +205,7 @@ bool vl53l4cd_init(uint16_t timing_ms) {
         return false;
     }
 
-    uint8_t model_id[2];
+    uint8_t model_id[sizeof(uint16_t)];
     if(!wait_for_boot() || !read_register(RegModelId, model_id, sizeof(model_id)) ||
        read_big_endian_word(model_id) != SensorModelId) {
         return false;
@@ -189,17 +217,18 @@ bool vl53l4cd_init(uint16_t timing_ms) {
 
     // Run one autonomous measurement to perform the sensor's VHV calibration.
     const bool calibrated = write_byte(RegModeStart, ModeAutonomous) && wait_for_sample() &&
-                            write_byte(RegInterruptClear, 1);
+                            write_byte(RegInterruptClear, ClearInterruptCommand);
     const bool stopped = write_byte(RegModeStart, ModeStop);
-    return calibrated && stopped && write_byte(RegVhvLoopBound, 0x09) &&
-           write_byte(RegVhvInit, 0) && write_word(RegVhvTarget, 0x0500) &&
+    return calibrated && stopped && write_byte(RegVhvLoopBound, VhvLoopBoundAfterCalibration) &&
+           write_byte(RegVhvInit, VhvInitDisabled) &&
+           write_word(RegVhvTarget, VhvTargetAfterCalibration) &&
            configure_continuous_timing(timing_ms);
 }
 
 bool vl53l4cd_start(void) {
     // The first result is discarded as in the ULD. Later results are polled by the app.
     if(write_byte(RegModeStart, ModeContinuous) && wait_for_sample() &&
-       write_byte(RegInterruptClear, 1)) {
+       write_byte(RegInterruptClear, ClearInterruptCommand)) {
         return true;
     }
     vl53l4cd_stop();
@@ -211,8 +240,12 @@ void vl53l4cd_stop(void) {
 }
 
 Vl53l4cdPoll vl53l4cd_poll(Vl53l4cdSample* sample) {
+    // Raw hardware codes mapped to status values from ST's VL53L4CD_GetResult.
     static const uint8_t range_statuses[] = {
-        255, 255, 255, 5, 2, 4, 1, 7, 3, 0, 255, 255, 9, 13, 255, 255, 255, 255, 10, 6, 255, 255, 11, 12,
+        RangeStatusUnknown, RangeStatusUnknown, RangeStatusUnknown, 5, 2, 4, 1, 7,
+        3, RangeStatusValid, RangeStatusUnknown, RangeStatusUnknown, 9, 13, RangeStatusUnknown,
+        RangeStatusUnknown, RangeStatusUnknown, RangeStatusUnknown, 10, 6, RangeStatusUnknown,
+        RangeStatusUnknown, 11, 12,
     };
     bool ready;
     if(!check_data_ready(&ready)) {
@@ -222,17 +255,18 @@ Vl53l4cdPoll vl53l4cd_poll(Vl53l4cdSample* sample) {
         return Vl53l4cdPollPending;
     }
 
-    uint8_t result[RegResultDistance - RegResultRangeStatus + 2];
+    uint8_t result[ResultDistanceOffset + sizeof(uint16_t)];
     if(!read_register(RegResultRangeStatus, result, sizeof(result)) ||
-       !write_byte(RegInterruptClear, 1)) {
+       !write_byte(RegInterruptClear, ClearInterruptCommand)) {
         return Vl53l4cdPollError;
     }
 
-    const uint8_t status = result[0] & 0x1f;
-    const uint8_t spads = result[RegResultSpadCount - RegResultRangeStatus];
+    const uint8_t status = result[0] & RawRangeStatusMask;
+    // The high byte of the SPAD count contains the whole-number portion.
+    const uint8_t spads = result[ResultSpadCountOffset];
     const bool known_status = spads != 0 && status < sizeof(range_statuses);
-    sample->range_status = known_status ? range_statuses[status] : UINT8_MAX;
-    sample->valid = sample->range_status == 0;
-    sample->distance_mm = read_big_endian_word(result + (RegResultDistance - RegResultRangeStatus));
+    sample->range_status = known_status ? range_statuses[status] : RangeStatusUnknown;
+    sample->valid = sample->range_status == RangeStatusValid;
+    sample->distance_mm = read_big_endian_word(result + ResultDistanceOffset);
     return Vl53l4cdPollSample;
 }

@@ -44,4 +44,12 @@ Run `make test` to check the measurement and hold logic on a computer with a C c
 
 For local builds, install [uFBT](https://github.com/flipperdevices/flipperzero-ufbt) and run the SDK update and build commands from [the workflow](.github/workflows/build.yml). Use separate `UFBT_HOME` directories for the two firmware SDKs.
 
-App code is in `src/`, host tests in `tests/`, and third-party notices in `licenses/`. The sensor driver includes code adapted from STMicroelectronics' VL53L4CD ULD. See [the driver license](licenses/LICENSE-VL53L4CD.txt).
+### Source layout
+
+- `src/app/` runs the Flipper app and draws the interface. `src/app/ui/` contains the numeric keyboard adapter.
+- `src/measurement/` handles smoothing, Hold, and calibration math.
+- `src/sensors/vl53l4cd/` handles I²C communication and ranging.
+- `src/settings/store/` loads and saves settings on the microSD card.
+- `tests/` contains the host tests.
+
+The sensor driver includes code adapted from STMicroelectronics' VL53L4CD ULD. See [the driver license](licenses/LICENSE-VL53L4CD.txt).

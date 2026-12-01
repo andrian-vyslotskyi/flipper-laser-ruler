@@ -1,7 +1,7 @@
 #include "settings_store.h"
 
-#include "calibration.h"
-#include "vl53l4cd.h"
+#include "src/measurement/calibration.h"
+#include "src/sensors/vl53l4cd/vl53l4cd.h"
 
 #include <furi.h>
 #include <storage/storage.h>
@@ -13,8 +13,15 @@ static const char legacy_path[] = APP_DATA_PATH("calibration.txt");
 static const char legacy_backup_path[] = APP_DATA_PATH("calibration.bak");
 
 enum {
-    OffsetRecordSize = 5,
-    SettingsRecordSize = 9,
+    // The record holds a signed three-digit offset, then an unsigned three-digit time.
+    RecordFieldDigits = 3,
+    OffsetSignIndex = 0,
+    OffsetDigitsIndex = OffsetSignIndex + 1,
+    OffsetNewlineIndex = OffsetDigitsIndex + RecordFieldDigits,
+    OffsetRecordSize = OffsetNewlineIndex + 1,
+    TimingDigitsIndex = OffsetRecordSize,
+    TimingNewlineIndex = TimingDigitsIndex + RecordFieldDigits,
+    SettingsRecordSize = TimingNewlineIndex + 1,
 };
 
 static bool read_record(Storage* storage, const char* path, char* record, size_t size) {
@@ -29,7 +36,7 @@ static bool read_record(Storage* storage, const char* path, char* record, size_t
 
 static bool parse_three_digits(const char* record, uint16_t* value) {
     uint16_t number = 0;
-    for(size_t i = 0; i < 3; i++) {
+    for(size_t i = 0; i < RecordFieldDigits; i++) {
         if(record[i] < '0' || record[i] > '9') return false;
         number = number * 10 + (record[i] - '0');
     }
@@ -39,11 +46,13 @@ static bool parse_three_digits(const char* record, uint16_t* value) {
 
 static bool parse_offset(const char* record, int16_t* offset_mm) {
     uint16_t magnitude;
-    if((record[0] != '+' && record[0] != '-') || record[4] != '\n' ||
-       !parse_three_digits(record + 1, &magnitude) || magnitude > RulerCalibrationMaxOffsetMm) {
+    const char sign = record[OffsetSignIndex];
+    if((sign != '+' && sign != '-') || record[OffsetNewlineIndex] != '\n' ||
+       !parse_three_digits(record + OffsetDigitsIndex, &magnitude) ||
+       magnitude > RulerCalibrationMaxOffsetMm) {
         return false;
     }
-    *offset_mm = record[0] == '-' ? -(int16_t)magnitude : (int16_t)magnitude;
+    *offset_mm = sign == '-' ? -(int16_t)magnitude : (int16_t)magnitude;
     return true;
 }
 
@@ -55,8 +64,8 @@ static bool read_settings(Storage* storage, const char* path, RulerSettings* set
     char record[SettingsRecordSize];
     RulerSettings parsed;
     if(!read_record(storage, path, record, sizeof(record)) ||
-       !parse_offset(record, &parsed.offset_mm) || record[8] != '\n' ||
-       !parse_three_digits(record + OffsetRecordSize, &parsed.timing_ms) ||
+       !parse_offset(record, &parsed.offset_mm) || record[TimingNewlineIndex] != '\n' ||
+       !parse_three_digits(record + TimingDigitsIndex, &parsed.timing_ms) ||
        !valid_timing(parsed.timing_ms)) {
         return false;
     }
@@ -78,12 +87,13 @@ static void format_three_digits(char* record, uint16_t value) {
 static bool write_settings(Storage* storage, const char* path, const RulerSettings* settings) {
     const int16_t offset = settings->offset_mm;
     char record[SettingsRecordSize] = {
-        [0] = offset < 0 ? '-' : '+',
-        [4] = '\n',
-        [8] = '\n',
+        [OffsetSignIndex] = offset < 0 ? '-' : '+',
+        [OffsetNewlineIndex] = '\n',
+        [TimingNewlineIndex] = '\n',
     };
-    format_three_digits(record + 1, offset < 0 ? (uint16_t)-offset : (uint16_t)offset);
-    format_three_digits(record + OffsetRecordSize, settings->timing_ms);
+    format_three_digits(
+        record + OffsetDigitsIndex, offset < 0 ? (uint16_t)-offset : (uint16_t)offset);
+    format_three_digits(record + TimingDigitsIndex, settings->timing_ms);
 
     File* file = storage_file_alloc(storage);
     const bool written = storage_file_open(file, path, FSAM_WRITE, FSOM_CREATE_ALWAYS) &&

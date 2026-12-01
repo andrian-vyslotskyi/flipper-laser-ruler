@@ -1,13 +1,20 @@
-#include "calibration.h"
-#include "number_entry.h"
-#include "ruler.h"
-#include "settings_store.h"
-#include "vl53l4cd.h"
+#include "src/app/ui/number_entry.h"
+#include "src/measurement/calibration.h"
+#include "src/measurement/ruler.h"
+#include "src/sensors/vl53l4cd/vl53l4cd.h"
+#include "src/settings/store/settings_store.h"
 
 #include <furi.h>
 #include <gui/gui.h>
 #include <input/input.h>
 #include <stdio.h>
+
+enum {
+    RulerSensorPollMs = 20,
+    RulerFastSensorPollMs = 5,
+    RulerSensorTimeoutMs = 500,
+    RulerCalibrationTimeoutMs = 8000,
+};
 
 typedef enum {
     RulerScreenLive,
@@ -340,8 +347,8 @@ int32_t laser_ruler_app(void* context) {
     gui_add_view_port(gui, app.view_port, GuiLayerFullscreen);
 
     bool running = ruler_start_sensor(&app, &view);
-    const uint32_t timeout_ticks = furi_ms_to_ticks(500);
-    const uint32_t capture_timeout_ticks = furi_ms_to_ticks(8000);
+    const uint32_t timeout_ticks = furi_ms_to_ticks(RulerSensorTimeoutMs);
+    const uint32_t capture_timeout_ticks = furi_ms_to_ticks(RulerCalibrationTimeoutMs);
     uint32_t capture_started = 0;
     uint16_t calibration_samples[RulerCalibrationSamples];
     uint32_t last_sample = furi_get_tick();
@@ -349,7 +356,9 @@ int32_t laser_ruler_app(void* context) {
 
     while(true) {
         const uint32_t now = furi_get_tick();
-        const uint32_t poll_ticks = furi_ms_to_ticks(view.settings.timing_ms < 20 ? 5 : 20);
+        const uint32_t poll_ticks = furi_ms_to_ticks(
+            view.settings.timing_ms < RulerSensorPollMs ? RulerFastSensorPollMs :
+                                                         RulerSensorPollMs);
         if(view.screen == RulerScreenTakingSamples &&
            now - capture_started >= capture_timeout_ticks) {
             view.calibration_error = "Too few valid readings";
