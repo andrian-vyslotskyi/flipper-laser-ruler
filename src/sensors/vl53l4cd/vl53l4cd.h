@@ -17,6 +17,8 @@ typedef enum {
 
 typedef struct {
     uint16_t distance_mm;
+    uint16_t sigma_mm;
+    uint16_t signal_kcps;
     uint8_t range_status;
     bool valid;
 } Vl53l4cdSample;

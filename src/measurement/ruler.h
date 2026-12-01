@@ -25,6 +25,7 @@ typedef struct {
 } RulerMeasurement;
 
 void ruler_record_sample(RulerMeasurement* measurement, uint16_t distance_mm, bool valid);
+void ruler_record_estimate(RulerMeasurement* measurement, uint16_t distance_mm);
 bool ruler_toggle_hold(RulerMeasurement* measurement);
 bool ruler_display_distance(const RulerMeasurement* measurement, uint16_t* distance_mm);
 void ruler_format_cm(uint16_t distance_mm, char* text, size_t size);

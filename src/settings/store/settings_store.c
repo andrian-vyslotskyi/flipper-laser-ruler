@@ -13,7 +13,7 @@ static const char legacy_path[] = APP_DATA_PATH("calibration.txt");
 static const char legacy_backup_path[] = APP_DATA_PATH("calibration.bak");
 
 enum {
-    // The record holds a signed three-digit offset, then an unsigned three-digit time.
+    // Signed offset, unsigned timing budget, then one mode digit. Older files end after timing.
     RecordFieldDigits = 3,
     OffsetSignIndex = 0,
     OffsetDigitsIndex = OffsetSignIndex + 1,
@@ -21,7 +21,10 @@ enum {
     OffsetRecordSize = OffsetNewlineIndex + 1,
     TimingDigitsIndex = OffsetRecordSize,
     TimingNewlineIndex = TimingDigitsIndex + RecordFieldDigits,
-    SettingsRecordSize = TimingNewlineIndex + 1,
+    SettingsWithoutModeSize = TimingNewlineIndex + 1,
+    ModeDigitIndex = SettingsWithoutModeSize,
+    ModeNewlineIndex = ModeDigitIndex + 1,
+    SettingsRecordSize = ModeNewlineIndex + 1,
 };
 
 static bool read_record(Storage* storage, const char* path, char* record, size_t size) {
@@ -62,9 +65,18 @@ static bool valid_timing(uint16_t timing_ms) {
 
 static bool read_settings(Storage* storage, const char* path, RulerSettings* settings) {
     char record[SettingsRecordSize];
-    RulerSettings parsed;
-    if(!read_record(storage, path, record, sizeof(record)) ||
-       !parse_offset(record, &parsed.offset_mm) || record[TimingNewlineIndex] != '\n' ||
+    RulerSettings parsed = {.mode = RulerModeMedian};
+    if(read_record(storage, path, record, sizeof(record))) {
+        const char mode = record[ModeDigitIndex];
+        if(mode < '0' || mode >= '0' + RulerModeCount || record[ModeNewlineIndex] != '\n') {
+            return false;
+        }
+        parsed.mode = (RulerMeasurementMode)(mode - '0');
+    } else if(!read_record(storage, path, record, SettingsWithoutModeSize)) {
+        return false;
+    }
+
+    if(!parse_offset(record, &parsed.offset_mm) || record[TimingNewlineIndex] != '\n' ||
        !parse_three_digits(record + TimingDigitsIndex, &parsed.timing_ms) ||
        !valid_timing(parsed.timing_ms)) {
         return false;
@@ -90,6 +102,8 @@ static bool write_settings(Storage* storage, const char* path, const RulerSettin
         [OffsetSignIndex] = offset < 0 ? '-' : '+',
         [OffsetNewlineIndex] = '\n',
         [TimingNewlineIndex] = '\n',
+        [ModeDigitIndex] = '0' + settings->mode,
+        [ModeNewlineIndex] = '\n',
     };
     format_three_digits(
         record + OffsetDigitsIndex, offset < 0 ? (uint16_t)-offset : (uint16_t)offset);
@@ -118,7 +132,8 @@ RulerSettings ruler_settings_load(void) {
 
 bool ruler_settings_save(const RulerSettings* settings) {
     if(settings->offset_mm < -RulerCalibrationMaxOffsetMm ||
-       settings->offset_mm > RulerCalibrationMaxOffsetMm || !valid_timing(settings->timing_ms)) {
+       settings->offset_mm > RulerCalibrationMaxOffsetMm || !valid_timing(settings->timing_ms) ||
+       (unsigned)settings->mode >= RulerModeCount) {
         return false;
     }
 
@@ -134,7 +149,7 @@ bool ruler_settings_save(const RulerSettings* settings) {
             RulerSettings persisted;
             saved = read_settings(storage, settings_path, &persisted) &&
                     persisted.offset_mm == settings->offset_mm &&
-                    persisted.timing_ms == settings->timing_ms;
+                    persisted.timing_ms == settings->timing_ms && persisted.mode == settings->mode;
             if(saved) storage_common_remove(storage, backup_path);
         }
     }

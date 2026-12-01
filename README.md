@@ -2,7 +2,7 @@
 
 Laser Ruler is a native Flipper Zero app for the [Adafruit VL53L4CD time-of-flight breakout (5396)](https://www.adafruit.com/product/5396). It shows live distance in millimeters and centimeters. Press OK to hold or release a reading and Back to exit. If the sensor is unavailable, check the connections and press OK to retry.
 
-The live display uses a rolling median of up to seven valid readings and ignores changes of 2 mm or less.
+The default live mode uses a rolling median of up to seven valid readings and ignores display changes of 2 mm or less.
 
 ## Wire the breakout
 
@@ -29,8 +29,15 @@ From the live ruler, press **Right** to open Settings. Use **Up/Down** to select
 | --- | --- | --- |
 | Offset added to each reading | −100 to +100 mm | 0 mm |
 | Sensor time per reading | 10 to 200 ms | 50 ms |
+| Measurement mode | Median, Weighted, or Burst | Median |
 
-Try 100 ms for steadier raw readings. Longer measurements give the sensor more time to gather light and take longer to respond to movement. Both settings are saved on this Flipper and restored after restarting.
+Try 100 ms for steadier raw readings. Longer measurements give the sensor more time to gather light and take longer to respond to movement. Settings are saved on this Flipper and restored after restarting.
+
+Select **Mode** and use **Left/Right** to choose a measurement mode. Press **Back** to save.
+
+- **Median** uses the middle of the recent readings and resists isolated spikes.
+- **Weighted** uses a rolling arithmetic mean. It skips weak or noisy returns and gives readings with lower sensor-reported noise more weight.
+- **Burst** shows a live median preview. Press **OK** and hold the target still while the app collects 20 usable readings at your configured reading time. It discards the two highest and two lowest readings, averages the rest, and rejects a burst with excessive spread or drift. The result shows the distance and the spread of the retained readings. Press **OK** to repeat or **Back** for the live preview.
 
 1. Set a flat, matte gray target exactly 100 mm from the sensor face. Hold the sensor and target steady, square to one another, and use dim indoor lighting.
 2. Open **Settings → Calibrate at 100 mm**, then press OK to collect 20 valid readings.

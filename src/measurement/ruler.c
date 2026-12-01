@@ -37,11 +37,14 @@ void ruler_record_sample(RulerMeasurement* measurement, uint16_t distance_mm, bo
     measurement->next_sample = (measurement->next_sample + 1) % RulerSampleWindow;
     if(measurement->sample_count < RulerSampleWindow) measurement->sample_count++;
 
-    const uint16_t median = ruler_median(measurement);
-    const int delta = (int)median - (int)measurement->live_mm;
+    ruler_record_estimate(measurement, ruler_median(measurement));
+}
+
+void ruler_record_estimate(RulerMeasurement* measurement, uint16_t distance_mm) {
+    const int delta = (int)distance_mm - (int)measurement->live_mm;
     // Keep the displayed millimeters steady through small fluctuations.
-    if(starting || delta < -RulerDeadbandMm || delta > RulerDeadbandMm) {
-        measurement->live_mm = median;
+    if(measurement->state != RulerLive || delta < -RulerDeadbandMm || delta > RulerDeadbandMm) {
+        measurement->live_mm = distance_mm;
     }
     measurement->state = RulerLive;
 }

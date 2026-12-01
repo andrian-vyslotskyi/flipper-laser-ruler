@@ -14,5 +14,5 @@ App(
         "src/settings/store/*.c",
     ],
     fap_category="GPIO",
-    fap_version=(0, 4),
+    fap_version=(0, 5),
 )

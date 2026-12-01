@@ -1,5 +1,6 @@
 #include "src/app/ui/number_entry.h"
 #include "src/measurement/calibration.h"
+#include "src/measurement/precision.h"
 #include "src/measurement/ruler.h"
 #include "src/sensors/vl53l4cd/vl53l4cd.h"
 #include "src/settings/store/settings_store.h"
@@ -13,7 +14,8 @@ enum {
     RulerSensorPollMs = 20,
     RulerFastSensorPollMs = 5,
     RulerSensorTimeoutMs = 500,
-    RulerCalibrationTimeoutMs = 8000,
+    RulerCaptureTimeoutMs = 8000,
+    RulerQualityTimeoutMs = 600,
 };
 
 typedef enum {
@@ -23,11 +25,14 @@ typedef enum {
     RulerScreenTakingSamples,
     RulerScreenReview,
     RulerScreenClear,
+    RulerScreenBurstCapture,
+    RulerScreenBurstResult,
 } RulerScreen;
 
 typedef enum {
     RulerSettingOffset,
     RulerSettingTiming,
+    RulerSettingMode,
     RulerSettingCalibration,
 } RulerSetting;
 
@@ -41,7 +46,17 @@ typedef struct {
     int16_t proposed_mm;
     uint8_t sample_count;
     const char* calibration_error;
+    const char* burst_error;
+    uint16_t burst_mm;
+    uint16_t burst_spread_mm;
 } RulerView;
+
+typedef struct {
+    RulerPrecisionSample samples[RulerPrecisionWindow];
+    uint8_t count;
+    uint8_t next;
+    uint32_t last_usable;
+} RulerWeightedWindow;
 
 typedef struct {
     FuriMessageQueue* input;
@@ -72,6 +87,10 @@ static void ruler_draw_live(Canvas* canvas, const RulerView* view) {
     const char* heading = "Laser Ruler";
     if(measurement.holding) {
         heading = measurement.state == RulerDisconnected ? "Held - sensor error" : "Laser Ruler - Held";
+    } else if(view->settings.mode == RulerModeBurst) {
+        heading = "Burst Ready";
+    } else if(view->settings.mode == RulerModeWeighted) {
+        heading = "Weighted Live";
     } else if(view->settings.offset_mm != 0) {
         heading = "Laser Ruler (Cal)";
     }
@@ -84,7 +103,8 @@ static void ruler_draw_live(Canvas* canvas, const RulerView* view) {
 
     if(ruler_display_distance(&measurement, &distance_mm)) {
         ruler_draw_distance(canvas, distance_mm);
-        action = measurement.holding ? "OK Release" : "OK Hold";
+        action = measurement.holding ? "OK Release" :
+                 (view->settings.mode == RulerModeBurst ? "OK Burst" : "OK Hold");
     } else {
         const char* message = "Waiting for reading";
         const char* detail = "";
@@ -93,7 +113,8 @@ static void ruler_draw_live(Canvas* canvas, const RulerView* view) {
             message = "Starting sensor";
             break;
         case RulerInvalid:
-            message = "No usable reading";
+            message = view->settings.mode == RulerModeWeighted ? "Weak or noisy signal" :
+                                                                "No usable reading";
             detail = "Try a different target";
             break;
         case RulerDisconnected:
@@ -121,15 +142,28 @@ static void ruler_draw_settings(Canvas* canvas, const RulerView* view) {
     canvas_set_font(canvas, FontSecondary);
     char row[25];
     snprintf(row, sizeof(row), "Offset  <%+d mm>", (int)view->draft.offset_mm);
-    canvas_draw_str(canvas, 16, 26, row);
+    canvas_draw_str(canvas, 16, 23, row);
     snprintf(row, sizeof(row), "Reading  <%u ms>", (unsigned)view->draft.timing_ms);
-    canvas_draw_str(canvas, 16, 38, row);
+    canvas_draw_str(canvas, 16, 32, row);
+    static const char* const mode_names[] = {
+        [RulerModeMedian] = "Median",
+        [RulerModeWeighted] = "Weighted",
+        [RulerModeBurst] = "Burst",
+    };
+    snprintf(row, sizeof(row), "Mode  <%s>", mode_names[view->draft.mode]);
+    canvas_draw_str(canvas, 16, 41, row);
     canvas_draw_str(canvas, 16, 50, "Calibrate at 100 mm");
-    canvas_draw_str(canvas, 4, 26 + 12 * view->setting, ">");
+    canvas_draw_str(canvas, 4, 23 + 9 * view->setting, ">");
     canvas_draw_line(canvas, 4, 52, 123, 52);
-    canvas_draw_str(
-        canvas, 4, 63, view->settings_save_failed ? "Save failed" :
-                      (view->setting == RulerSettingCalibration ? "OK Open" : "OK Type"));
+    const char* action = "OK Type";
+    if(view->settings_save_failed) {
+        action = "Save failed";
+    } else if(view->setting == RulerSettingCalibration) {
+        action = "OK Open";
+    } else if(view->setting == RulerSettingMode) {
+        action = "Left / Right";
+    }
+    canvas_draw_str(canvas, 4, 63, action);
     canvas_draw_str_aligned(canvas, 124, 63, AlignRight, AlignBottom, "Back Save");
 }
 
@@ -179,11 +213,45 @@ static void ruler_draw_calibration(Canvas* canvas, const RulerView* view) {
         break;
     case RulerScreenLive:
     case RulerScreenSettings:
+    case RulerScreenBurstCapture:
+    case RulerScreenBurstResult:
         break;
     }
 
     canvas_draw_line(canvas, 4, 52, 123, 52);
     canvas_draw_str_aligned(canvas, 4, 63, AlignLeft, AlignBottom, action);
+    canvas_draw_str_aligned(canvas, 124, 63, AlignRight, AlignBottom, "Back");
+}
+
+static void ruler_draw_burst(Canvas* canvas, const RulerView* view) {
+    canvas_draw_str_aligned(canvas, 64, 12, AlignCenter, AlignBottom, "Precision Burst");
+    canvas_draw_line(canvas, 4, 14, 123, 14);
+    canvas_set_font(canvas, FontSecondary);
+    char text[24];
+
+    if(view->screen == RulerScreenBurstCapture) {
+        canvas_draw_str_aligned(canvas, 64, 30, AlignCenter, AlignBottom, "Keep target still");
+        snprintf(
+            text, sizeof(text), "%u / %u readings", (unsigned)view->sample_count,
+            (unsigned)RulerBurstSamples);
+        canvas_draw_str_aligned(canvas, 64, 45, AlignCenter, AlignBottom, text);
+    } else {
+        if(view->burst_error) {
+            canvas_draw_str_aligned(canvas, 64, 35, AlignCenter, AlignBottom, view->burst_error);
+        } else {
+            snprintf(text, sizeof(text), "%u mm", (unsigned)view->burst_mm);
+            canvas_set_font(canvas, FontPrimary);
+            canvas_draw_str_aligned(canvas, 64, 32, AlignCenter, AlignBottom, text);
+            canvas_set_font(canvas, FontSecondary);
+            snprintf(text, sizeof(text), "Spread: %u mm", (unsigned)view->burst_spread_mm);
+            canvas_draw_str_aligned(canvas, 64, 46, AlignCenter, AlignBottom, text);
+        }
+        if(view->measurement.state != RulerDisconnected) {
+            canvas_draw_str(canvas, 4, 63, "OK Again");
+        }
+    }
+
+    canvas_draw_line(canvas, 4, 52, 123, 52);
     canvas_draw_str_aligned(canvas, 124, 63, AlignRight, AlignBottom, "Back");
 }
 
@@ -199,6 +267,8 @@ static void ruler_draw(Canvas* canvas, void* context) {
         ruler_draw_live(canvas, &view);
     } else if(view.screen == RulerScreenSettings) {
         ruler_draw_settings(canvas, &view);
+    } else if(view.screen == RulerScreenBurstCapture || view.screen == RulerScreenBurstResult) {
+        ruler_draw_burst(canvas, &view);
     } else {
         ruler_draw_calibration(canvas, &view);
     }
@@ -241,7 +311,7 @@ static void ruler_open_settings(RulerView* view) {
 
 static bool ruler_save_settings(RulerView* view, const RulerSettings* settings, bool running) {
     if(settings->offset_mm == view->settings.offset_mm &&
-       settings->timing_ms == view->settings.timing_ms) {
+       settings->timing_ms == view->settings.timing_ms && settings->mode == view->settings.mode) {
         return true;
     }
     if(!ruler_settings_save(settings)) return false;
@@ -252,6 +322,14 @@ static bool ruler_save_settings(RulerView* view, const RulerSettings* settings, 
 }
 
 static void ruler_edit_setting(RulerApp* app, Gui* gui, RulerView* view, InputKey key) {
+    if(view->setting == RulerSettingMode) {
+        if(key == InputKeyLeft) {
+            view->draft.mode = (view->draft.mode + RulerModeCount - 1) % RulerModeCount;
+        } else if(key == InputKeyRight || key == InputKeyOk) {
+            view->draft.mode = (view->draft.mode + 1) % RulerModeCount;
+        }
+        return;
+    }
     const bool offset = view->setting == RulerSettingOffset;
     const int32_t minimum = offset ? -RulerCalibrationMaxOffsetMm : Vl53l4cdMinTimingMs;
     const int32_t maximum = offset ? RulerCalibrationMaxOffsetMm : Vl53l4cdMaxTimingMs;
@@ -328,6 +406,41 @@ static void ruler_calibration_input(
     }
 }
 
+static void ruler_record_weighted(
+    RulerMeasurement* measurement, RulerWeightedWindow* window, RulerPrecisionSample sample,
+    bool usable, int16_t offset_mm, uint32_t now) {
+    if(!usable) {
+        if(measurement->state != RulerLive ||
+           now - window->last_usable >= furi_ms_to_ticks(RulerQualityTimeoutMs)) {
+            measurement->state = RulerInvalid;
+        }
+        return;
+    }
+
+    if(measurement->state != RulerLive) {
+        window->count = 0;
+        window->next = 0;
+    }
+    window->last_usable = now;
+    window->samples[window->next] = sample;
+    window->next = (window->next + 1) % RulerPrecisionWindow;
+    if(window->count < RulerPrecisionWindow) window->count++;
+    const uint16_t estimate = ruler_precision_weighted_mean(window->samples, window->count);
+    ruler_record_estimate(measurement, ruler_calibration_apply(estimate, offset_mm));
+}
+
+static void ruler_start_burst(RulerView* view, uint32_t* capture_started) {
+    view->sample_count = 0;
+    view->burst_error = NULL;
+    *capture_started = furi_get_tick();
+    view->screen = RulerScreenBurstCapture;
+}
+
+static void ruler_finish_burst(RulerView* view, const char* error) {
+    view->burst_error = error;
+    view->screen = RulerScreenBurstResult;
+}
+
 int32_t laser_ruler_app(void* context) {
     UNUSED(context);
 
@@ -348,9 +461,11 @@ int32_t laser_ruler_app(void* context) {
 
     bool running = ruler_start_sensor(&app, &view);
     const uint32_t timeout_ticks = furi_ms_to_ticks(RulerSensorTimeoutMs);
-    const uint32_t capture_timeout_ticks = furi_ms_to_ticks(RulerCalibrationTimeoutMs);
+    const uint32_t capture_timeout_ticks = furi_ms_to_ticks(RulerCaptureTimeoutMs);
     uint32_t capture_started = 0;
     uint16_t calibration_samples[RulerCalibrationSamples];
+    RulerPrecisionSample burst_samples[RulerBurstSamples];
+    RulerWeightedWindow weighted = {0};
     uint32_t last_sample = furi_get_tick();
     uint32_t last_poll = last_sample - timeout_ticks;
 
@@ -364,6 +479,10 @@ int32_t laser_ruler_app(void* context) {
             view.calibration_error = "Too few valid readings";
             view.screen = RulerScreenCalibration;
             ruler_publish(&app, &view);
+        } else if(view.screen == RulerScreenBurstCapture &&
+                  now - capture_started >= capture_timeout_ticks) {
+            ruler_finish_burst(&view, "Weak or noisy signal");
+            ruler_publish(&app, &view);
         }
 
         if(running && now - last_poll >= poll_ticks) {
@@ -372,10 +491,34 @@ int32_t laser_ruler_app(void* context) {
             const Vl53l4cdPoll result = vl53l4cd_poll(&sample);
             if(result == Vl53l4cdPollSample) {
                 last_sample = now;
-                ruler_record_sample(
-                    &view.measurement,
-                    ruler_calibration_apply(sample.distance_mm, view.settings.offset_mm),
-                    sample.valid);
+                const RulerPrecisionSample precision_sample = {
+                    .distance_mm = sample.distance_mm,
+                    .sigma_mm = sample.sigma_mm,
+                    .signal_kcps = sample.signal_kcps,
+                };
+                const bool usable = sample.valid && ruler_precision_usable(precision_sample);
+                if(view.settings.mode == RulerModeWeighted) {
+                    ruler_record_weighted(
+                        &view.measurement, &weighted, precision_sample, usable,
+                        view.settings.offset_mm, now);
+                } else {
+                    ruler_record_sample(
+                        &view.measurement,
+                        ruler_calibration_apply(sample.distance_mm, view.settings.offset_mm),
+                        sample.valid);
+                }
+                if(view.screen == RulerScreenBurstCapture && usable) {
+                    burst_samples[view.sample_count++] = precision_sample;
+                    if(view.sample_count == RulerBurstSamples) {
+                        uint16_t estimate;
+                        if(ruler_precision_burst(burst_samples, &estimate, &view.burst_spread_mm)) {
+                            view.burst_mm = ruler_calibration_apply(estimate, view.settings.offset_mm);
+                            ruler_finish_burst(&view, NULL);
+                        } else {
+                            ruler_finish_burst(&view, "Unstable. Try again.");
+                        }
+                    }
+                }
                 if(view.screen == RulerScreenTakingSamples && sample.valid) {
                     calibration_samples[view.sample_count++] = sample.distance_mm;
                     if(view.sample_count == RulerCalibrationSamples) {
@@ -394,6 +537,8 @@ int32_t laser_ruler_app(void* context) {
                 view.measurement.state = RulerDisconnected;
                 if(view.screen == RulerScreenTakingSamples) {
                     view.screen = RulerScreenCalibration;
+                } else if(view.screen == RulerScreenBurstCapture) {
+                    ruler_finish_burst(&view, "Sensor unavailable");
                 }
                 ruler_publish(&app, &view);
             }
@@ -416,6 +561,15 @@ int32_t laser_ruler_app(void* context) {
             continue;
         }
         if(event.type == InputTypeRepeat) continue;
+        if(view.screen == RulerScreenBurstCapture || view.screen == RulerScreenBurstResult) {
+            if(key == InputKeyBack) {
+                view.screen = RulerScreenLive;
+            } else if(key == InputKeyOk && running && view.screen == RulerScreenBurstResult) {
+                ruler_start_burst(&view, &capture_started);
+            }
+            ruler_publish(&app, &view);
+            continue;
+        }
         if(view.screen != RulerScreenLive) {
             ruler_calibration_input(&view, key, running, &capture_started);
             ruler_publish(&app, &view);
@@ -433,6 +587,9 @@ int32_t laser_ruler_app(void* context) {
             running = ruler_start_sensor(&app, &view);
             last_sample = furi_get_tick();
             last_poll = last_sample - poll_ticks;
+        } else if(running && view.settings.mode == RulerModeBurst) {
+            ruler_start_burst(&view, &capture_started);
+            ruler_publish(&app, &view);
         } else if(ruler_toggle_hold(&view.measurement)) {
             ruler_publish(&app, &view);
         }

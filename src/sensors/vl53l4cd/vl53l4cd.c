@@ -25,6 +25,8 @@ enum {
     RegModeStart = 0x0087,
     RegResultRangeStatus = 0x0089,
     RegResultSpadCount = 0x008C,
+    RegResultSignalRate = 0x008E,
+    RegResultSigma = 0x0092,
     RegResultDistance = 0x0096,
     RegFirmwareStatus = 0x00E5,
     RegModelId = 0x010F,
@@ -48,7 +50,11 @@ enum {
     RangeStatusValid = 0,
     RangeStatusUnknown = UINT8_MAX,
     ResultSpadCountOffset = RegResultSpadCount - RegResultRangeStatus,
+    ResultSignalRateOffset = RegResultSignalRate - RegResultRangeStatus,
+    ResultSigmaOffset = RegResultSigma - RegResultRangeStatus,
     ResultDistanceOffset = RegResultDistance - RegResultRangeStatus,
+    SignalRateKcpsPerCount = 8,
+    SigmaCountsPerMm = 4,
 
     I2cTimeoutMs = 30,
     ReadyTimeoutMs = 1000,
@@ -268,5 +274,9 @@ Vl53l4cdPoll vl53l4cd_poll(Vl53l4cdSample* sample) {
     sample->range_status = known_status ? range_statuses[status] : RangeStatusUnknown;
     sample->valid = sample->range_status == RangeStatusValid;
     sample->distance_mm = read_big_endian_word(result + ResultDistanceOffset);
+    sample->sigma_mm = read_big_endian_word(result + ResultSigmaOffset) / SigmaCountsPerMm;
+    const uint32_t signal_kcps =
+        (uint32_t)read_big_endian_word(result + ResultSignalRateOffset) * SignalRateKcpsPerCount;
+    sample->signal_kcps = signal_kcps > UINT16_MAX ? UINT16_MAX : (uint16_t)signal_kcps;
     return Vl53l4cdPollSample;
 }
