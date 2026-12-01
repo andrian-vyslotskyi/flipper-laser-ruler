@@ -3,6 +3,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+enum {
+    Vl53l4cdMinTimingMs = 10,
+    Vl53l4cdDefaultTimingMs = 50,
+    Vl53l4cdMaxTimingMs = 200,
+};
+
 typedef enum {
     Vl53l4cdPollPending,
     Vl53l4cdPollError,
@@ -16,7 +22,7 @@ typedef struct {
 } Vl53l4cdSample;
 
 // Call all driver functions from the same thread.
-bool vl53l4cd_init(void);
+bool vl53l4cd_init(uint16_t timing_ms);
 bool vl53l4cd_start(void);
 void vl53l4cd_stop(void);
 

@@ -48,7 +48,7 @@ jobs:
         run: |
           ufbt update --hw-target f7 --url "$SDK_URL"
           ufbt
-          cp LICENSE-VL53L4CD.txt dist/
+          cp licenses/LICENSE-VL53L4CD.txt dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: laser-ruler-${{ matrix.firmware }}

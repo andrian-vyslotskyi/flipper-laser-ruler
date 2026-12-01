@@ -2,7 +2,7 @@
 // (https://github.com/stm32duino/VL53L4CD/tree/b6ed0e21735ccd0f220cd8f35cf896f9e11d463d).
 // Copyright (c) 2021 STMicroelectronics
 // SPDX-License-Identifier: BSD-3-Clause
-// See LICENSE-VL53L4CD.txt for the license.
+// See licenses/LICENSE-VL53L4CD.txt for the license.
 
 #include "vl53l4cd.h"
 
@@ -38,7 +38,6 @@ enum {
     I2cTimeoutMs = 30,
     ReadyTimeoutMs = 1000,
     ReadyPollIntervalMs = 5,
-    TimingBudgetUs = 50000,
     ContinuousOverheadUs = 2500,
 };
 
@@ -144,7 +143,7 @@ static uint16_t encode_timeout(uint32_t clocks) {
     return (exponent << 8) | (uint16_t)mantissa;
 }
 
-static bool configure_continuous_timing(void) {
+static bool configure_continuous_timing(uint16_t timing_ms) {
     uint8_t frequency_bytes[2];
     if(!read_register(RegOscillatorFrequency, frequency_bytes, sizeof(frequency_bytes))) {
         return false;
@@ -158,7 +157,7 @@ static bool configure_continuous_timing(void) {
     const uint64_t macro_period = ((uint64_t)2304 * (0x40000000u / frequency)) >> 6;
     const uint64_t period_a = (macro_period * 16) >> 6;
     const uint64_t period_b = (macro_period * 12) >> 6;
-    const uint32_t budget = (TimingBudgetUs - ContinuousOverheadUs) << 12;
+    const uint32_t budget = (timing_ms * 1000u - ContinuousOverheadUs) << 12;
     // The rounded clock counts must be nonzero before they are encoded.
     if(period_b == 0 || period_a > (uint64_t)budget * 2) {
         return false;
@@ -173,7 +172,11 @@ static bool configure_continuous_timing(void) {
            write_word(RegRangeConfigB, encode_timeout(clocks_b));
 }
 
-bool vl53l4cd_init(void) {
+bool vl53l4cd_init(uint16_t timing_ms) {
+    if(timing_ms < Vl53l4cdMinTimingMs || timing_ms > Vl53l4cdMaxTimingMs) {
+        return false;
+    }
+
     uint8_t model_id[2];
     if(!wait_for_boot() || !read_register(RegModelId, model_id, sizeof(model_id)) ||
        read_big_endian_word(model_id) != SensorModelId) {
@@ -190,7 +193,7 @@ bool vl53l4cd_init(void) {
     const bool stopped = write_byte(RegModeStart, ModeStop);
     return calibrated && stopped && write_byte(RegVhvLoopBound, 0x09) &&
            write_byte(RegVhvInit, 0) && write_word(RegVhvTarget, 0x0500) &&
-           configure_continuous_timing();
+           configure_continuous_timing(timing_ms);
 }
 
 bool vl53l4cd_start(void) {

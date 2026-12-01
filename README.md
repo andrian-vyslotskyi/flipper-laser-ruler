@@ -21,13 +21,22 @@ Power on the Flipper and open **Apps → GPIO → Laser Ruler**. Aim the sensor 
 
 [Flipper GPIO pinout](https://docs.flipper.net/zero/gpio-and-modules) · [Adafruit breakout pinout](https://learn.adafruit.com/adafruit-vl53l4cd-time-of-flight-distance-sensor/pinouts)
 
-## Calibrate the ruler
+## Settings and calibration
+
+From the live ruler, press **Right** to open Settings. Use **Up/Down** to select a row. **Left/Right** subtract or add 1 to the selected value. Hold either arrow to repeat. **OK** opens the numeric keyboard for direct entry. Press **Back** from Settings to save, or hold **Back** to discard changes.
+
+| Setting | Range | Default |
+| --- | --- | --- |
+| Offset added to each reading | −100 to +100 mm | 0 mm |
+| Sensor time per reading | 10 to 200 ms | 50 ms |
+
+Try 100 ms for steadier raw readings. Longer measurements give the sensor more time to gather light and take longer to respond to movement. Both settings are saved on this Flipper and restored after restarting.
 
 1. Set a flat, matte gray target exactly 100 mm from the sensor face. Hold the sensor and target steady, square to one another, and use dim indoor lighting.
-2. Press Right to open **Calibration**, then OK to collect 20 valid readings.
+2. Open **Settings → Calibrate at 100 mm**, then press OK to collect 20 valid readings.
 3. Review the proposed correction. Press OK to save it to this Flipper's microSD card or Back to discard it.
 
-The saved correction applies to live readings after restarting the app. Check it at another known distance, such as 150 mm, to see whether it helps in your setup. To return to the original readings, open **Calibration**, press Down, and confirm with OK.
+The calibration replaces the manual offset with the proposed value. Check it at another known distance, such as 150 mm, to see whether it helps in your setup. To clear it, set **Offset** to 0 in Settings.
 
 ## Build and install
 
@@ -35,4 +44,4 @@ Run `make test` to check the measurement and hold logic on a computer with a C c
 
 For local builds, install [uFBT](https://github.com/flipperdevices/flipperzero-ufbt) and run the SDK update and build commands from [the workflow](.github/workflows/build.yml). Use separate `UFBT_HOME` directories for the two firmware SDKs.
 
-The sensor driver includes code adapted from STMicroelectronics' VL53L4CD ULD. See [the driver license](LICENSE-VL53L4CD.txt).
+App code is in `src/`, host tests in `tests/`, and third-party notices in `licenses/`. The sensor driver includes code adapted from STMicroelectronics' VL53L4CD ULD. See [the driver license](licenses/LICENSE-VL53L4CD.txt).
