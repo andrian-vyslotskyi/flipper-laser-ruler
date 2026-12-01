@@ -1,3 +1,28 @@
 # Flipper Laser Ruler
 
-A native Flipper Zero app that turns the Adafruit VL53L4CD time-of-flight sensor into a handheld distance ruler. Target firmware: Momentum and official Flipper Zero firmware.
+Laser Ruler is a native Flipper Zero app for the [Adafruit VL53L4CD time-of-flight breakout (5396)](https://www.adafruit.com/product/5396). It shows live distance in millimeters and centimeters. Press OK to hold or release a reading and Back to exit. If the sensor is unavailable, check the connections and press OK to retry.
+
+## Wire the breakout
+
+Shut down Flipper Zero and disconnect USB before wiring. Plug the JST-SH end of the [Adafruit STEMMA QT to male header cable (4209)](https://www.adafruit.com/product/4209) into either STEMMA QT connector on the breakout. Connect the male pins to the Flipper GPIO header.
+
+| Wire | Breakout signal | Flipper pin |
+| --- | --- | --- |
+| Red | VIN | 9 (+3.3 V) |
+| Black | GND | 18 (GND) |
+| Blue | SDA | 15 (C1/PC1) |
+| Yellow | SCL | 16 (C0/PC0) |
+
+The two data lines use the external I²C bus at address 0x29. The app polls for readings, so no additional breakout pins are required. Remove the shipping film over the sensor before testing.
+
+Power on the Flipper and open **Apps → GPIO → Laser Ruler**. Aim the sensor squarely at a flat, matte target around 100 mm away. Measure from the face of the sensor. Move the target and check that the reading follows. Press OK and move the target again to confirm that the displayed value holds.
+
+[Flipper GPIO pinout](https://docs.flipper.net/zero/gpio-and-modules) · [Adafruit breakout pinout](https://learn.adafruit.com/adafruit-vl53l4cd-time-of-flight-distance-sensor/pinouts)
+
+## Build and install
+
+Run `make test` to check the measurement and hold logic on a computer with a C compiler. GitHub Actions also builds an ARM FAP for each firmware target. Download the matching artifact from a successful run. Use qFlipper to copy `laser_ruler.fap` to `apps/GPIO/` on the Flipper's microSD card.
+
+For local builds, install [uFBT](https://github.com/flipperdevices/flipperzero-ufbt) and run the SDK update and build commands from [the workflow](.github/workflows/build.yml). Use separate `UFBT_HOME` directories for the two firmware SDKs.
+
+The sensor driver includes code adapted from STMicroelectronics' VL53L4CD ULD. See [the driver license](LICENSE-VL53L4CD.txt).
