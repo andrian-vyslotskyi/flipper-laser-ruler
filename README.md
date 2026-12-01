@@ -21,6 +21,14 @@ Power on the Flipper and open **Apps → GPIO → Laser Ruler**. Aim the sensor 
 
 [Flipper GPIO pinout](https://docs.flipper.net/zero/gpio-and-modules) · [Adafruit breakout pinout](https://learn.adafruit.com/adafruit-vl53l4cd-time-of-flight-distance-sensor/pinouts)
 
+## Calibrate the ruler
+
+1. Set a flat, matte gray target exactly 100 mm from the sensor face. Hold the sensor and target steady, square to one another, and use dim indoor lighting.
+2. Press Right to open **Calibration**, then OK to collect 20 valid readings.
+3. Review the proposed correction. Press OK to save it to this Flipper's microSD card or Back to discard it.
+
+The saved correction applies to live readings after restarting the app. Check it at another known distance, such as 150 mm, to see whether it helps in your setup. To return to the original readings, open **Calibration**, press Down, and confirm with OK.
+
 ## Build and install
 
 Run `make test` to check the measurement and hold logic on a computer with a C compiler. GitHub Actions also builds an ARM FAP for each firmware target. Download the matching artifact from a successful run. Use qFlipper to copy `laser_ruler.fap` to `apps/GPIO/` on the Flipper's microSD card.
