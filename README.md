@@ -57,6 +57,8 @@ For local builds, install [uFBT](https://github.com/flipperdevices/flipperzero-u
 
 After a pull request merges into `main`, GitHub Actions publishes a release if the host tests and all firmware builds pass and the version in `application.fam` is new. For the next release, update `fap_version` in the pull request.
 
+If GitHub misses a merge event, run **Build Laser Ruler** from the Actions tab with `main` selected. The workflow rebuilds all targets and only publishes from a merged pull request.
+
 ### Source layout
 
 - `src/app/` runs the Flipper app and draws the interface. `src/app/ui/` contains the numeric keyboard adapter.
