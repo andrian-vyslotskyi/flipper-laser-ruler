@@ -6,6 +6,8 @@ The default live mode uses a rolling median of up to seven valid readings and ig
 
 ## Wire the breakout
 
+On the Flipper, open **Laser Ruler**, press **Right**, then select **Wiring diagram** in Settings. The diagram is available before the sensor is connected.
+
 Shut down Flipper Zero and disconnect USB before wiring. Plug the JST-SH end of the [Adafruit STEMMA QT to male header cable (4209)](https://www.adafruit.com/product/4209) into either STEMMA QT connector on the breakout. Connect the male pins to the Flipper GPIO header.
 
 | Wire | Breakout signal | Flipper pin |

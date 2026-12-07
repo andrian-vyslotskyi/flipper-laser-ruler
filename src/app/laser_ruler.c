@@ -1,4 +1,5 @@
 #include "src/app/ui/number_entry.h"
+#include "src/app/ui/wiring_screen.h"
 #include "src/measurement/calibration.h"
 #include "src/measurement/precision.h"
 #include "src/measurement/ruler.h"
@@ -21,6 +22,7 @@ enum {
 typedef enum {
     RulerScreenLive,
     RulerScreenSettings,
+    RulerScreenWiring,
     RulerScreenCalibration,
     RulerScreenTakingSamples,
     RulerScreenReview,
@@ -34,6 +36,7 @@ typedef enum {
     RulerSettingTiming,
     RulerSettingMode,
     RulerSettingCalibration,
+    RulerSettingWiring,
 } RulerSetting;
 
 typedef struct {
@@ -137,28 +140,31 @@ static void ruler_draw_live(Canvas* canvas, const RulerView* view) {
 }
 
 static void ruler_draw_settings(Canvas* canvas, const RulerView* view) {
-    canvas_draw_str_aligned(canvas, 64, 12, AlignCenter, AlignBottom, "Settings");
-    canvas_draw_line(canvas, 4, 14, 123, 14);
+    const uint8_t first_row = 20;
+    const uint8_t row_spacing = 8;
+    canvas_draw_str_aligned(canvas, 64, 9, AlignCenter, AlignBottom, "Settings");
+    canvas_draw_line(canvas, 4, 11, 123, 11);
     canvas_set_font(canvas, FontSecondary);
     char row[25];
     snprintf(row, sizeof(row), "Offset  <%+d mm>", (int)view->draft.offset_mm);
-    canvas_draw_str(canvas, 16, 23, row);
+    canvas_draw_str(canvas, 16, first_row, row);
     snprintf(row, sizeof(row), "Reading  <%u ms>", (unsigned)view->draft.timing_ms);
-    canvas_draw_str(canvas, 16, 32, row);
+    canvas_draw_str(canvas, 16, first_row + row_spacing, row);
     static const char* const mode_names[] = {
         [RulerModeMedian] = "Median",
         [RulerModeWeighted] = "Weighted",
         [RulerModeBurst] = "Burst",
     };
     snprintf(row, sizeof(row), "Mode  <%s>", mode_names[view->draft.mode]);
-    canvas_draw_str(canvas, 16, 41, row);
-    canvas_draw_str(canvas, 16, 50, "Calibrate at 100 mm");
-    canvas_draw_str(canvas, 4, 23 + 9 * view->setting, ">");
-    canvas_draw_line(canvas, 4, 52, 123, 52);
+    canvas_draw_str(canvas, 16, first_row + 2 * row_spacing, row);
+    canvas_draw_str(canvas, 16, first_row + 3 * row_spacing, "Calibrate at 100 mm");
+    canvas_draw_str(canvas, 16, first_row + 4 * row_spacing, "Wiring diagram");
+    canvas_draw_str(canvas, 4, first_row + row_spacing * view->setting, ">");
+    canvas_draw_line(canvas, 4, 55, 123, 55);
     const char* action = "OK Type";
     if(view->settings_save_failed) {
         action = "Save failed";
-    } else if(view->setting == RulerSettingCalibration) {
+    } else if(view->setting == RulerSettingCalibration || view->setting == RulerSettingWiring) {
         action = "OK Open";
     } else if(view->setting == RulerSettingMode) {
         action = "Left / Right";
@@ -213,6 +219,7 @@ static void ruler_draw_calibration(Canvas* canvas, const RulerView* view) {
         break;
     case RulerScreenLive:
     case RulerScreenSettings:
+    case RulerScreenWiring:
     case RulerScreenBurstCapture:
     case RulerScreenBurstResult:
         break;
@@ -267,6 +274,8 @@ static void ruler_draw(Canvas* canvas, void* context) {
         ruler_draw_live(canvas, &view);
     } else if(view.screen == RulerScreenSettings) {
         ruler_draw_settings(canvas, &view);
+    } else if(view.screen == RulerScreenWiring) {
+        ruler_draw_wiring(canvas);
     } else if(view.screen == RulerScreenBurstCapture || view.screen == RulerScreenBurstResult) {
         ruler_draw_burst(canvas, &view);
     } else {
@@ -355,6 +364,8 @@ static void ruler_settings_input(
     const InputKey key = event->key;
     if(key == InputKeyBack && event->type == InputTypeLong) {
         view->screen = RulerScreenLive;
+    } else if(key == InputKeyOk && view->setting == RulerSettingWiring) {
+        view->screen = RulerScreenWiring;
     } else if(key == InputKeyBack ||
               (key == InputKeyOk && view->setting == RulerSettingCalibration)) {
         view->settings_save_failed = !ruler_save_settings(view, &view->draft, running);
@@ -364,9 +375,9 @@ static void ruler_settings_input(
         }
     } else if(key == InputKeyUp && view->setting > RulerSettingOffset) {
         view->setting--;
-    } else if(key == InputKeyDown && view->setting < RulerSettingCalibration) {
+    } else if(key == InputKeyDown && view->setting < RulerSettingWiring) {
         view->setting++;
-    } else if(view->setting != RulerSettingCalibration &&
+    } else if(view->setting < RulerSettingCalibration &&
               (key == InputKeyLeft || key == InputKeyRight || key == InputKeyOk)) {
         ruler_edit_setting(app, gui, view, key);
         view->settings_save_failed = false;
@@ -561,6 +572,13 @@ int32_t laser_ruler_app(void* context) {
             continue;
         }
         if(event.type == InputTypeRepeat) continue;
+        if(view.screen == RulerScreenWiring) {
+            if(key == InputKeyBack) {
+                view.screen = RulerScreenSettings;
+                ruler_publish(&app, &view);
+            }
+            continue;
+        }
         if(view.screen == RulerScreenBurstCapture || view.screen == RulerScreenBurstResult) {
             if(key == InputKeyBack) {
                 view.screen = RulerScreenLive;
