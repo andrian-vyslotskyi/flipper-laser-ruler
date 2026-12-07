@@ -10,12 +10,14 @@ On the Flipper, open **Laser Ruler**, press **Right**, then select **Wiring diag
 
 Shut down Flipper Zero and disconnect USB before wiring. Plug the JST-SH end of the [Adafruit STEMMA QT to male header cable (4209)](https://www.adafruit.com/product/4209) into either STEMMA QT connector on the breakout. Connect the male pins to the Flipper GPIO header.
 
-| Wire | Breakout signal | Flipper pin |
-| --- | --- | --- |
-| Red | VIN | 9 (+3.3 V) |
-| Black | GND | 18 (GND) |
-| Blue | SDA | 15 (C1/PC1) |
-| Yellow | SCL | 16 (C0/PC0) |
+Use the signal labels on the breakout and the pin numbers on the Flipper.
+
+| Breakout signal | Flipper pin |
+| --- | --- |
+| VIN | 9 (+3.3 V) |
+| GND | 18 (GND) |
+| SDA | 15 (C1/PC1) |
+| SCL | 16 (C0/PC0) |
 
 The two data lines use the external I²C bus at address 0x29. The app polls for readings, so no additional breakout pins are required. Remove the shipping film over the sensor before testing.
 
