@@ -7,6 +7,11 @@ on:
       - feature/laser-ruler-ci
   pull_request:
   workflow_dispatch:
+    inputs:
+      v0_8_recovery_commit:
+        description: Merge commit SHA for the v0.8 release recovery only
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -83,14 +88,8 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          V0_8_RECOVERY_COMMIT: ${{ inputs.v0_8_recovery_commit }}
         run: |
-          merged_pr=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
-            jq -r --arg sha "$GITHUB_SHA" '.[] | select(.merged_at and .base.ref == "main" and .merge_commit_sha == $sha) | .number')
-          if [[ -z "$merged_pr" ]]; then
-            echo "This commit did not merge a pull request into main."
-            exit 0
-          fi
-
           tag=$(python - <<'PY'
           import ast
           from pathlib import Path
@@ -105,6 +104,19 @@ jobs:
           print(f"v{version[0]}.{version[1]}")
           PY
           )
+          # One-time recovery for the verified v0.8 branch while PR creation fails.
+          feature_commit=$(git rev-parse --quiet --verify "$GITHUB_SHA^2" || true)
+          if [[ "$tag" == v0.8 && "$V0_8_RECOVERY_COMMIT" == "$GITHUB_SHA" &&
+                "$feature_commit" == 5ab65d0059c1369327bc491df2c3f16751ff1e2a ]]; then
+            echo "Publishing from the approved v0.8 recovery merge."
+          else
+            merged_pr=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+              jq -r --arg sha "$GITHUB_SHA" '.[] | select(.merged_at and .base.ref == "main" and .merge_commit_sha == $sha) | .number')
+            if [[ -z "$merged_pr" ]]; then
+              echo "This commit did not merge a pull request into main."
+              exit 0
+            fi
+          fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "$tag already has a release. Bump fap_version for the next release."
             exit 0

@@ -23,6 +23,7 @@ typedef enum {
     RulerScreenLive,
     RulerScreenSettings,
     RulerScreenWiring,
+    RulerScreenJstWiring,
     RulerScreenCalibration,
     RulerScreenTakingSamples,
     RulerScreenReview,
@@ -220,6 +221,7 @@ static void ruler_draw_calibration(Canvas* canvas, const RulerView* view) {
     case RulerScreenLive:
     case RulerScreenSettings:
     case RulerScreenWiring:
+    case RulerScreenJstWiring:
     case RulerScreenBurstCapture:
     case RulerScreenBurstResult:
         break;
@@ -276,6 +278,8 @@ static void ruler_draw(Canvas* canvas, void* context) {
         ruler_draw_settings(canvas, &view);
     } else if(view.screen == RulerScreenWiring) {
         ruler_draw_wiring(canvas);
+    } else if(view.screen == RulerScreenJstWiring) {
+        ruler_draw_jst_wiring(canvas);
     } else if(view.screen == RulerScreenBurstCapture || view.screen == RulerScreenBurstResult) {
         ruler_draw_burst(canvas, &view);
     } else {
@@ -572,9 +576,14 @@ int32_t laser_ruler_app(void* context) {
             continue;
         }
         if(event.type == InputTypeRepeat) continue;
-        if(view.screen == RulerScreenWiring) {
+        if(view.screen == RulerScreenWiring || view.screen == RulerScreenJstWiring) {
             if(key == InputKeyBack) {
-                view.screen = RulerScreenSettings;
+                view.screen = view.screen == RulerScreenJstWiring ? RulerScreenWiring :
+                                                                   RulerScreenSettings;
+                ruler_publish(&app, &view);
+            } else if(key == InputKeyOk) {
+                view.screen = view.screen == RulerScreenWiring ? RulerScreenJstWiring :
+                                                                RulerScreenWiring;
                 ruler_publish(&app, &view);
             }
             continue;

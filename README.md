@@ -6,18 +6,18 @@ The default live mode uses a rolling median of up to seven valid readings and ig
 
 ## Wire the breakout
 
-On the Flipper, open **Laser Ruler**, press **Right**, then select **Wiring diagram** in Settings. The diagram is available before the sensor is connected.
+On the Flipper, open **Laser Ruler**, press **Right**, then select **Wiring diagram** in Settings. Press **OK** on the pin diagram to see the JST-SH cable layout. Both views are available before the sensor is connected.
 
 Shut down Flipper Zero and disconnect USB before wiring. Plug the JST-SH end of the [Adafruit STEMMA QT to male header cable (4209)](https://www.adafruit.com/product/4209) into either STEMMA QT connector on the breakout. Connect the male pins to the Flipper GPIO header.
 
-Use the signal labels on the breakout and the pin numbers on the Flipper.
+Leave the plug inserted. Put the breakout sensor-side up and rotate the board flat until the cable exits toward you. Trace each wire from the plug to its loose end. This orientation works for either socket on the Adafruit 5396. [Adafruit board layout](https://github.com/adafruit/Adafruit-VL53L4CD-PCB/blob/main/Adafruit%20VL53L4CD.brd)
 
-| Breakout signal | Flipper pin |
-| --- | --- |
-| VIN | 9 (+3.3 V) |
-| GND | 18 (GND) |
-| SDA | 15 (C1/PC1) |
-| SCL | 16 (C0/PC0) |
+| Position at plug, left to right | Breakout signal | Flipper pin |
+| --- | --- | --- |
+| 1 | GND | 18 (GND) |
+| 2 | VIN | 9 (+3.3 V) |
+| 3 | SDA | 15 (C1/PC1) |
+| 4 | SCL | 16 (C0/PC0) |
 
 The two data lines use the external I²C bus at address 0x29. The app polls for readings, so no additional breakout pins are required. Remove the shipping film over the sensor before testing.
 
